@@ -671,3 +671,57 @@ class TestKeepHexPriority:
             processing.invert_or_remap(img, keep_segments=None)
         with pytest.raises(processing.SmartboardError):
             processing.invert_or_remap(img, keep_segments=(((256, 0, 0), (0, 0, 0)),))
+
+
+class TestPaletteKeepIntegration:
+    """ADR 0012, D3: the whiteboard palette colours, fed to
+    ``invert_or_remap`` as single-colour keep-segments (exactly what the GUI
+    builds from checked checkboxes), are actually kept — excluded from the
+    strict complement.  This locks the palette->segment->mask wiring at the
+    pixel level."""
+
+    @staticmethod
+    def _point_segments(hexes, by_hex):
+        return tuple(
+            ((r, g, b), (r, g, b)) for h in hexes for (r, g, b) in [by_hex[h]]
+        )
+
+    def test_default_palette_colours_are_kept_by_complement(self):
+        from smartboard_invert.palette import DEFAULT_KEEP_HEXES, WHITEBOARD_PALETTE
+
+        by_hex = {h: rgb for h, rgb, _n in WHITEBOARD_PALETTE}
+        # a 1x2 BGR image: pixel 0 = F75858 (board red), pixel 1 = 33A34D
+        # (board green); everything else would be complemented.
+        r1, g1, b1 = by_hex["F75858"]
+        r2, g2, b2 = by_hex["33A34D"]
+        img = np.zeros((1, 2, 3), dtype=np.uint8)
+        img[0, 0] = (b1, g1, r1)  # BGR
+        img[0, 1] = (b2, g2, r2)  # BGR
+
+        segments = self._point_segments(DEFAULT_KEEP_HEXES, by_hex)
+        kept = processing.invert_or_remap(img.copy(), keep_segments=segments)
+
+        # both default marker pixels keep their ORIGINAL values ...
+        assert kept[0, 0].tolist() == [b1, g1, r1]
+        assert kept[0, 1].tolist() == [b2, g2, r2]
+        # ... whereas without the keep-segments they would be complemented
+        inverted = processing.invert_or_remap(img.copy())
+        assert inverted[0, 0].tolist() == [255 - b1, 255 - g1, 255 - r1]
+        assert inverted[0, 1].tolist() == [255 - b2, 255 - g2, 255 - r2]
+
+    def test_every_palette_colour_is_kept_when_checked(self):
+        """All 15 palette colours are excludable via hex_keep_mask (chroma
+        guard), so a fully-checked palette keeps every marker pixel."""
+        from smartboard_invert.palette import WHITEBOARD_PALETTE
+
+        by_hex = {h: rgb for h, rgb, _n in WHITEBOARD_PALETTE}
+        n = len(WHITEBOARD_PALETTE)
+        img = np.zeros((1, n, 3), dtype=np.uint8)
+        segments = self._point_segments(
+            [h for h, _rgb, _name in WHITEBOARD_PALETTE], by_hex
+        )
+        for idx, (_hex, (r, g, b), _name) in enumerate(WHITEBOARD_PALETTE):
+            img[0, idx] = (b, g, r)  # BGR
+        kept = processing.invert_or_remap(img.copy(), keep_segments=segments)
+        for idx, (_hex, (r, g, b), _name) in enumerate(WHITEBOARD_PALETTE):
+            assert kept[0, idx].tolist() == [b, g, r], f"{_hex} was not kept"

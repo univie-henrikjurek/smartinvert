@@ -116,16 +116,16 @@ class TestCropCheckbox:
 
 
 class TestSimplifiedOptions:
-    """ADR 0005, D1/D2: the legacy CLAHE / noise-cleaning checkboxes and the
-    redundant red/green checkboxes are gone from the GUI; ``keep_colors``
-    is fixed to the documented default {red, green}."""
+    """ADR 0005, D1/D2: the legacy CLAHE / noise-cleaning checkboxes are gone
+    from the GUI.  The marker-colour controls are now the whiteboard palette
+    (ADR 0012), which feeds ``keep_segments`` — the GUI passes
+    ``keep_colors=frozenset()`` (P11-D-2)."""
 
     def test_removed_controls_do_not_exist(self, tk_root):
         app = gui.SmartboardGUI(tk_root)
         # ADR 0005: the legacy CLAHE / noise-cleaning checkboxes are gone.
-        # (The former keep_red_var/keep_green_var pair is back again — in
-        # extended form — in the advanced section; ADR 0011 D1 supersedes
-        # ADR 0005 D2 on that point.)
+        # The former keep_red_var/keep_green_var named-colour variables are
+        # gone too — ADR 0012 D2 replaced them with the whiteboard palette.
         for attr in ("clahe_var", "clean_var"):
             assert not hasattr(app, attr), f"{attr} must be removed (ADR 0005)"
         # ADR 0009: the DPI slider (and its variable / readout label) is
@@ -141,15 +141,26 @@ class TestSimplifiedOptions:
             "crop_var",
             "bg_var",
             "keep_hex_entry",
-            # ADR 0011 D1: advanced section + marker-colour checkboxes
+            # ADR 0011 D1: advanced section
             "advanced_btn",
             "advanced_frame",
+            # ADR 0012 D2: the whiteboard palette replaces the four
+            # keep_red_var/keep_green_var/keep_blue_var/keep_yellow_var vars
+            "_palette_vars",
+        ):
+            assert hasattr(app, attr), f"{attr} must still exist"
+
+    def test_old_named_colour_vars_are_gone(self, tk_root):
+        """ADR 0012, D2: the four generic Rot/Grün/Blau/Gelb variables are
+        removed from the GUI (the palette replaces them)."""
+        app = gui.SmartboardGUI(tk_root)
+        for attr in (
             "keep_red_var",
             "keep_green_var",
             "keep_blue_var",
             "keep_yellow_var",
         ):
-            assert hasattr(app, attr), f"{attr} must still exist"
+            assert not hasattr(app, attr), f"{attr} must be removed (ADR 0012)"
 
     def test_no_dpi_reaches_process_pdf(self, tk_root, monkeypatch, tmp_path):
         """ADR 0009: the GUI must not pass a dpi at all — the pipeline
@@ -172,9 +183,12 @@ class TestSimplifiedOptions:
         assert calls, "process_pdf was not called"
         assert "dpi" not in calls[0][1], "GUI must not pass a DPI (ADR 0009)"
 
-    def test_keep_colors_reaches_process_pdf_as_red_green(
-        self, tk_root, monkeypatch, tmp_path
-    ):
+    def test_default_run_reaches_process_pdf(self, tk_root, monkeypatch, tmp_path):
+        """ADR 0012 / P11-D-1: the untouched default run keeps the board's
+        red + green markers via ``keep_segments`` (not the named
+        ``keep_colors``) and passes an empty ``keep_colors`` set."""
+        from smartboard_invert.palette import DEFAULT_KEEP_HEXES, WHITEBOARD_PALETTE
+
         calls = []
 
         def fake_process_pdf(*args, **kwargs):
@@ -191,17 +205,26 @@ class TestSimplifiedOptions:
         app.output_path.insert(0, str(tmp_path / "out.pdf"))
         _run_start(app)
         assert calls, "process_pdf was not called"
-        assert calls[0][1]["keep_colors"] == frozenset({"red", "green"})
-        # P10-FR-2: the untouched default run reaches process_pdf with the
-        # historical values exactly (byte-identical behaviour)
-        assert calls[0][1]["invert"] is True
-        assert calls[0][1]["bg_target"] is None
+        kwargs = calls[0][1]
+        # P11-D-2: the GUI no longer passes named colours
+        assert kwargs["keep_colors"] == frozenset()
+        # P11-FR-3: the default-checked palette colours become keep-segments
+        expected_segments = tuple(
+            ((r, g, b), (r, g, b))
+            for _hex, (r, g, b), _n in WHITEBOARD_PALETTE
+            if _hex in DEFAULT_KEEP_HEXES
+        )
+        assert kwargs["keep_segments"] == expected_segments
+        # P10-FR-2 (unchanged parts of the historical default run)
+        assert kwargs["invert"] is True
+        assert kwargs["bg_target"] is None
 
 
 class TestAdvancedOptionsSection:
-    """ADR 0011, D1: the advanced options (invert + marker colours + hex
-    entry) live in a section that is collapsed by default; the four
-    marker-colour checkboxes replace the fixed {red, green} default."""
+    """ADR 0011, D1 / ADR 0012: the advanced options (invert + marker-colour
+    palette + hex entry) live in a section that is collapsed by default; the
+    15 palette checkboxes (one per whiteboard colour) replace the former four
+    Rot/Grün/Blau/Gelb named-colour checkboxes."""
 
     def test_advanced_section_hidden_by_default(self, tk_root):
         app = gui.SmartboardGUI(tk_root)
@@ -219,16 +242,58 @@ class TestAdvancedOptionsSection:
         assert app.advanced_frame.winfo_manager() == ""
         assert "▸" in app.advanced_btn.cget("text")
 
-    def test_marker_colour_defaults_are_red_green(self, tk_root):
-        app = gui.SmartboardGUI(tk_root)
-        assert app.keep_red_var.get() == 1
-        assert app.keep_green_var.get() == 1
-        assert app.keep_blue_var.get() == 0
-        assert app.keep_yellow_var.get() == 0
-        # defaults reproduce the historical fixed behaviour exactly
-        assert app._transform_options()["keep_colors"] == frozenset({"red", "green"})
+    def test_palette_has_15_checkboxes_and_swatches(self, tk_root):
+        from smartboard_invert.palette import WHITEBOARD_PALETTE
+        from tkinter import Checkbutton, Label
 
-    def test_marker_colours_reach_process_pdf(self, tk_root, monkeypatch, tmp_path):
+        app = gui.SmartboardGUI(tk_root)
+        assert len(app._palette_vars) == 15
+        assert set(app._palette_vars) == {
+            hex_label for hex_label, _rgb, _name in WHITEBOARD_PALETTE
+        }
+        # ADR 0012, D2/D4: the widget loop built a swatch Label + a
+        # Checkbutton per palette colour (not just the backing IntVars).
+        def walk(widget):
+            for child in widget.winfo_children():
+                yield child
+                yield from walk(child)
+
+        children = list(walk(app.advanced_frame))
+        checkbuttons = [w for w in children if isinstance(w, Checkbutton)]
+        # Swatches are the only Labels with empty text AND a solid border
+        # (content labels carry text; Tk gives every Label a default #hex bg,
+        # so the bg alone is not a discriminator).
+        swatches = [
+            w
+            for w in children
+            if isinstance(w, Label)
+            and not str(w.cget("text")).strip()
+            and str(w.cget("relief")) == "solid"
+        ]
+        # 15 palette checkboxes + the "Invert colours" checkbox
+        assert len(checkbuttons) == 16, len(checkbuttons)
+        # one colour swatch per palette colour
+        assert len(swatches) == 15, len(swatches)
+
+    def test_palette_defaults_are_the_red_and_green_markers(self, tk_root):
+        from smartboard_invert.palette import DEFAULT_KEEP_HEXES, WHITEBOARD_PALETTE
+
+        app = gui.SmartboardGUI(tk_root)
+        # exactly the default-checked colours are on; all others are off
+        for hex_label, _rgb, _name in WHITEBOARD_PALETTE:
+            expected = 1 if hex_label in DEFAULT_KEEP_HEXES else 0
+            assert app._palette_vars[hex_label].get() == expected, hex_label
+        # P11-D-2: the GUI passes an empty named-colour set
+        assert app._transform_options()["keep_colors"] == frozenset()
+
+    def test_palette_checked_reaches_process_pdf_as_keep_segments(
+        self, tk_root, monkeypatch, tmp_path
+    ):
+        """ADR 0012, D3: toggling palette checkboxes changes the keep-segments
+        passed to process_pdf (the named keep_colors stays empty)."""
+        from smartboard_invert.palette import WHITEBOARD_PALETTE
+
+        by_hex = {h: rgb for h, rgb, _n in WHITEBOARD_PALETTE}
         calls = []
 
         def fake_process_pdf(*args, **kwargs):
@@ -240,26 +305,91 @@ class TestAdvancedOptionsSection:
         monkeypatch.setattr(gui, "process_pdf", fake_process_pdf)
         app = gui.SmartboardGUI(tk_root)
         app._toggle_advanced()
-        app.keep_red_var.set(0)  # keep green + blue only
-        app.keep_blue_var.set(1)
+        # uncheck the default red (F75858), check blue (1985E8); green
+        # (33A34D) stays checked -> keep = {33A34D, 1985E8}
+        app._palette_vars["F75858"].set(0)
+        app._palette_vars["1985E8"].set(1)
         app.input_path.delete(0, "end")
         app.input_path.insert(0, str(_dummy_pdf(tmp_path)))
         app.output_path.delete(0, "end")
         app.output_path.insert(0, str(tmp_path / "out.pdf"))
         _run_start(app)
         assert calls, "process_pdf was not called"
-        assert calls[0][1]["keep_colors"] == frozenset({"green", "blue"})
+        kwargs = calls[0][1]
+        assert kwargs["keep_colors"] == frozenset()
+        segs = kwargs["keep_segments"]
+        assert (by_hex["33A34D"], by_hex["33A34D"]) in segs
+        assert (by_hex["1985E8"], by_hex["1985E8"]) in segs
+        assert (by_hex["F75858"], by_hex["F75858"]) not in segs
 
-    def test_all_marker_colours_off_means_empty_set(self, tk_root):
+    def test_palette_and_hex_field_merge_into_keep_segments(
+        self, tk_root, monkeypatch, tmp_path
+    ):
+        """ADR 0012, D3: a checked palette colour and a hex-field colour both
+        reach process_pdf as keep-segments (union)."""
+        calls = []
+
+        def fake_process_pdf(*args, **kwargs):
+            calls.append((args, kwargs))
+            from smartboard_invert.pdfpipeline import ProcessResult
+
+            return ProcessResult(input_path=args[0], output_path=args[1])
+
+        monkeypatch.setattr(gui, "process_pdf", fake_process_pdf)
         app = gui.SmartboardGUI(tk_root)
         app._toggle_advanced()
-        for var in (
-            app.keep_red_var,
-            app.keep_green_var,
-            app.keep_blue_var,
-            app.keep_yellow_var,
-        ):
-            var.set(0)
+        # defaults: F75858 + 33A34D checked; add one colour to the hex field
+        app.keep_hex_entry.insert(0, "1985E8")
+        app.input_path.delete(0, "end")
+        app.input_path.insert(0, str(_dummy_pdf(tmp_path)))
+        app.output_path.delete(0, "end")
+        app.output_path.insert(0, str(tmp_path / "out.pdf"))
+        _run_start(app)
+        assert calls, "process_pdf was not called"
+        segs = calls[0][1]["keep_segments"]
+        assert ((247, 88, 88), (247, 88, 88)) in segs      # F75858 (palette)
+        assert ((51, 163, 77), (51, 163, 77)) in segs      # 33A34D (palette)
+        assert ((25, 133, 232), (25, 133, 232)) in segs    # 1985E8 (hex field)
+        assert len(segs) == 3
+
+    def test_duplicate_palette_and_hex_colour_is_harmless(
+        self, tk_root, monkeypatch, tmp_path
+    ):
+        """ADR 0012 limitation 4: a colour that is both a checked palette
+        entry AND typed in the hex field appears twice in keep_segments —
+        harmless (the same mask is OR'd) and the run still succeeds."""
+        calls = []
+
+        def fake_process_pdf(*args, **kwargs):
+            calls.append((args, kwargs))
+            from smartboard_invert.pdfpipeline import ProcessResult
+
+            return ProcessResult(input_path=args[0], output_path=args[1])
+
+        monkeypatch.setattr(gui, "process_pdf", fake_process_pdf)
+        app = gui.SmartboardGUI(tk_root)
+        app._toggle_advanced()
+        # F75858 is default-checked; type it into the hex field too
+        app.keep_hex_entry.insert(0, "F75858")
+        app.input_path.delete(0, "end")
+        app.input_path.insert(0, str(_dummy_pdf(tmp_path)))
+        app.output_path.delete(0, "end")
+        app.output_path.insert(0, str(tmp_path / "out.pdf"))
+        _run_start(app)
+        assert calls, "process_pdf was not called"
+        segs = calls[0][1]["keep_segments"]
+        # the F75858 point-segment appears twice (once per source)
+        assert segs.count(((247, 88, 88), (247, 88, 88))) == 2
+
+    def test_all_palette_off_and_hex_empty_means_no_segments(self, tk_root):
+        from smartboard_invert.palette import WHITEBOARD_PALETTE
+
+        app = gui.SmartboardGUI(tk_root)
+        app._toggle_advanced()
+        for hex_label, _rgb, _name in WHITEBOARD_PALETTE:
+            app._palette_vars[hex_label].set(0)
+        # no checked palette colour + empty hex field -> no keep-segments
+        assert app._palette_keep_segments() == ()
         assert app._transform_options()["keep_colors"] == frozenset()
 
 
@@ -330,6 +460,12 @@ class TestKeepHexEntry:
 
         monkeypatch.setattr(gui, "process_pdf", fake_process_pdf)
         app = gui.SmartboardGUI(tk_root)
+        # Isolate the hex-field contribution: turn off the (default-checked)
+        # palette colours so keep_segments reflects only the hex entry.
+        from smartboard_invert.palette import WHITEBOARD_PALETTE
+
+        for hex_label, _rgb, _name in WHITEBOARD_PALETTE:
+            app._palette_vars[hex_label].set(0)
         app.input_path.delete(0, "end")
         app.input_path.insert(0, str(_dummy_pdf(tmp_path)))
         app.output_path.delete(0, "end")
@@ -352,6 +488,12 @@ class TestKeepHexEntry:
 
         monkeypatch.setattr(gui, "process_pdf", fake_process_pdf)
         app = gui.SmartboardGUI(tk_root)
+        # Isolate the hex-field contribution: turn off the (default-checked)
+        # palette colours so keep_segments reflects only the (empty) entry.
+        from smartboard_invert.palette import WHITEBOARD_PALETTE
+
+        for hex_label, _rgb, _name in WHITEBOARD_PALETTE:
+            app._palette_vars[hex_label].set(0)
         app.input_path.delete(0, "end")
         app.input_path.insert(0, str(_dummy_pdf(tmp_path)))
         app.output_path.delete(0, "end")
