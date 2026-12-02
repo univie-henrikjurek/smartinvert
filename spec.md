@@ -366,3 +366,35 @@ ausgeklammert** (Phase 11+); ein browser-basiertes GUI ist verworfen.
   (ADR 0011, D4; jetzt nicht implementiert).
 
 ---
+
+## Phase 11 — Whiteboard-Farbpalette: Checkboxen mit Swatches pro Markerfarbe (v0.10.0-dev, 2026-12-02)
+
+User-Anfrage: im einklappbaren „Erweiterte Optionen"-Bereich **eine Checkbox
+pro Markerfarbe des eigenen Whiteboards** (statt der 4 generischen
+Rot/Grün/Blau/Gelb), jede mit kleinem **Farb-Swatch**; angekreuzt = diese
+Farbe wird **nicht** invertiert. Die Palette wird aus `wb.pdf` (Vektor-Fills,
+Chroma ≥ 24) extrahiert = 15 Markerfarben. Grundlage:
+[ADR 0012](docs/adr/0012-whiteboard-farbpalette-checkboxen-mit-swatches.md).
+Branch `feature/whiteboard-palette` (von `main` v0.9.0).
+
+### 11.1 Anforderungen
+
+| # | Anforderung | Beschreibung |
+|---|-------------|--------------|
+| **P11-FR-1** | Palette-Konstante | Neues Modul `smartboard_invert/palette.py` mit `WHITEBOARD_PALETTE` (geordnetes Tuple aus 15 `(hex_label, (r,g,b), german_name)`) und `DEFAULT_KEEP_HEXES` (`frozenset({"F75858", "33A34D"})` = der rote + grüne Marker des Users). Statische Konstante; alle 15 Farben mit Chroma ≥ `HEX_MIN_CHROMA` (24). |
+| **P11-FR-2** | Palette-Checkboxen im GUI | Die 4 generischen „Markerfarben erhalten"-Checkboxen (Rot/Grün/Blau/Gelb, `MARKER_COLOUR_VARS`) werden **durch 15 Palette-Checkboxen ersetzt**: pro Farbe ein Farb-Swatch (`Label` mit `bg="#<hex>"`, `relief="solid", bd=1`) + `Checkbutton` („HEX Name"). 2 Units/Zeile im Advanced-Frame. Defaults: `F75858` + `33A34D` angekreuzt. |
+| **P11-FR-3** | Wiring → `keep_segments` | Angekreuzte Palette-Farben werden zu **Single-Color-Punkt-Segmenten** `((r,g,b),(r,g,b))` und zusammen mit dem Hex-Feld in `keep_segments` verORt (`_palette_keep_segments() + _parse_keep_hex()`), in `start_processing()` **und** `preview()`. Die GUI übergibt `keep_colors=frozenset()` (Namens-Farben-Heuristik damit im GUI nicht mehr ansprechbar; CLI `--keep-colors` unverändert). |
+| **P11-FR-4** | Escape-Hatch | Das „Zusätzliche Hex-Farben"-Feld bleibt der Weg, um **jede** Farbe (inkl. der möglichen 16. Markerfarbe) ohne Code-Änderung zu ergänzen — dieselbe `hex_keep_mask`-Mechanik. |
+
+### 11.2 Abweichungen (dokumentiert)
+
+| # | Abweichung | Begründung |
+|---|------------|-----------|
+| **P11-D-1** | **Default-GUI-Run-Verhalten ändert sich** (ersetzt P10-FR-2): Der ungeänderte Default-Run behält jetzt die **konkreten** Default-Marker-Farben (`#F75858` Rot + `#33A34D` Grün) per `hex_keep_mask` (Abstand ≤ 50 + Chroma ≥ 24) bei, statt der Namens-Farben-Dominanz-Heuristik `keep_colors={red, green}`. | User-Feature (konkrete Board-Farben statt generischer „Rot/Grün"). Für die spezifischen Marker des Users präziser (exakte Farbe ± Toleranz). CLI-Default + `--keep-colors`-Semantik unverändert. |
+| **P11-D-2** | GUI übergibt `keep_colors=frozenset()` (war: aus den 4 Checkboxen gebildet) | Die Namens-Farben-Heuristik (`color_mask`) ist im GUI durch die Palette ersetzt; sie bleibt CLI-only (`--keep-colors`, Default `red,green`). |
+
+---
+
+*Phase 11 addendum:* 2026-12-02, **Supervisor**
+
+---
