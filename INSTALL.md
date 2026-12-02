@@ -103,11 +103,17 @@ the window:
 - **Auf Board zuschneiden (Rand entfernen)** — removes the page margin
   around the board (default: on)
 - **Zielhintergrund** — *Complement (255 − v)* (default) or *Reinweiß*
-- **▸ Erweiterte Optionen** — expand for the advanced settings:
-  *Invert colours*, which marker colours to keep un-inverted
-  (Rot/Grün/Blau/Gelb — default: Rot + Grün), and *Zusätzliche
-  Hex-Farben* (explicit hex colours/ranges to keep, e.g. `FF0000,
-  00FF00, 000001-0000FF`; empty = off)
+- **▸ Erweiterte Optionen** — expand for the advanced settings. *Invert
+  colours* (default on) applies the inversion; while it is on, a second
+  collapsible sub-section **▸ Markerfarben & Hex-Farben** (collapsed by
+  default) appears — with inversion off there is nothing to keep, so it is
+  hidden. Inside it: an **Alle auswählen / Alle abwählen** button (checks or
+  unchecks all marker colours at once, not the hex field), the *Markerfarben
+  erhalten* palette (one checkbox per whiteboard marker colour, each with a
+  small colour swatch — checking a colour keeps it un-inverted; the default
+  checks are your board's red + green markers), and *Zusätzliche Hex-Farben*
+  (explicit hex colours/ranges to keep — the way to add a colour that isn't
+  in the palette, e.g. `FF0000, 00FF00, 000001-0000FF`; empty = off)
 - **Preview first page** — original and processed page side by side
 - **Run** — processes all pages with a progress bar; when finished, the
   Done dialog reports the output location and offers

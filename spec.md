@@ -366,3 +366,66 @@ ausgeklammert** (Phase 11+); ein browser-basiertes GUI ist verworfen.
   (ADR 0011, D4; jetzt nicht implementiert).
 
 ---
+
+## Phase 11 — Whiteboard-Farbpalette: Checkboxen mit Swatches pro Markerfarbe (v0.10.0-dev, 2026-12-02)
+
+User-Anfrage: im einklappbaren „Erweiterte Optionen"-Bereich **eine Checkbox
+pro Markerfarbe des eigenen Whiteboards** (statt der 4 generischen
+Rot/Grün/Blau/Gelb), jede mit kleinem **Farb-Swatch**; angekreuzt = diese
+Farbe wird **nicht** invertiert. Die Palette wird aus `wb.pdf` (Vektor-Fills,
+Chroma ≥ 24) extrahiert = 15 Markerfarben. Grundlage:
+[ADR 0012](docs/adr/0012-whiteboard-farbpalette-checkboxen-mit-swatches.md).
+Branch `feature/whiteboard-palette` (von `main` v0.9.0).
+
+### 11.1 Anforderungen
+
+| # | Anforderung | Beschreibung |
+|---|-------------|--------------|
+| **P11-FR-1** | Palette-Konstante | Neues Modul `smartboard_invert/palette.py` mit `WHITEBOARD_PALETTE` (geordnetes Tuple aus 15 `(hex_label, (r,g,b), german_name)`) und `DEFAULT_KEEP_HEXES` (`frozenset({"F75858", "33A34D"})` = der rote + grüne Marker des Users). Statische Konstante; alle 15 Farben mit Chroma ≥ `HEX_MIN_CHROMA` (24). |
+| **P11-FR-2** | Palette-Checkboxen im GUI | Die 4 generischen „Markerfarben erhalten"-Checkboxen (Rot/Grün/Blau/Gelb, `MARKER_COLOUR_VARS`) werden **durch 15 Palette-Checkboxen ersetzt**: pro Farbe ein Farb-Swatch (`Label` mit `bg="#<hex>"`, `relief="solid", bd=1`) + `Checkbutton` („HEX Name"). 2 Units/Zeile im Advanced-Frame. Defaults: `F75858` + `33A34D` angekreuzt. |
+| **P11-FR-3** | Wiring → `keep_segments` | Angekreuzte Palette-Farben werden zu **Single-Color-Punkt-Segmenten** `((r,g,b),(r,g,b))` und zusammen mit dem Hex-Feld in `keep_segments` verORt (`_palette_keep_segments() + _parse_keep_hex()`), in `start_processing()` **und** `preview()`. Die GUI übergibt `keep_colors=frozenset()` (Namens-Farben-Heuristik damit im GUI nicht mehr ansprechbar; CLI `--keep-colors` unverändert). |
+| **P11-FR-4** | Escape-Hatch | Das „Zusätzliche Hex-Farben"-Feld bleibt der Weg, um **jede** Farbe (inkl. der möglichen 16. Markerfarbe) ohne Code-Änderung zu ergänzen — dieselbe `hex_keep_mask`-Mechanik. |
+
+### 11.2 Abweichungen (dokumentiert)
+
+| # | Abweichung | Begründung |
+|---|------------|-----------|
+| **P11-D-1** | **Default-GUI-Run-Verhalten ändert sich** (ersetzt P10-FR-2): Der ungeänderte Default-Run behält jetzt die **konkreten** Default-Marker-Farben (`#F75858` Rot + `#33A34D` Grün) per `hex_keep_mask` (Abstand ≤ 50 + Chroma ≥ 24) bei, statt der Namens-Farben-Dominanz-Heuristik `keep_colors={red, green}`. | User-Feature (konkrete Board-Farben statt generischer „Rot/Grün"). Für die spezifischen Marker des Users präziser (exakte Farbe ± Toleranz). CLI-Default + `--keep-colors`-Semantik unverändert. |
+| **P11-D-2** | GUI übergibt `keep_colors=frozenset()` (war: aus den 4 Checkboxen gebildet) | Die Namens-Farben-Heuristik (`color_mask`) ist im GUI durch die Palette ersetzt; sie bleibt CLI-only (`--keep-colors`, Default `red,green`). |
+
+---
+
+*Phase 11 addendum:* 2026-12-02, **Supervisor**
+
+---
+
+## Phase 12 — GUI-QoL-Verfeinerung: „Alle auswählen/abwählen" + Invert-gated Farbauswahl-Dropdown (v0.10.0-dev, 2026-12-02)
+
+User-Anfrage auf `feature/gui-qol-standalone`: (1) einen zusätzlichen Button in
+der Farbauswahl „markiere/demarkiere alle" (gern mit switchendem Label je nach
+Zustand), und (2) die Farbauswahl in ein Dropdown machen, das **nur**
+ausklappt, wenn die „Invert colours"-Checkbox angehakt ist (ohne Invert ist die
+Farbauswahl unnötig). Grundlage:
+[ADR 0013](docs/adr/0013-palette-select-all-und-invert-gated-farbdropdown.md).
+Branch `feature/gui-qol-standalone` (= GUI-QoL + Whiteboard-Palette).
+
+### 12.1 Anforderungen
+
+| # | Anforderung | Beschreibung |
+|---|-------------|--------------|
+| **P12-FR-1** | „Alle auswählen/abwählen"-Button | Ein Button in der Farbauswahl-Fläche, rechts neben dem „Markerfarben erhalten"-Label. **Ein Button, zwei Zustände:** nicht alle Palette-Checkboxen angekreuzt → Text „Alle auswählen" + Klick setzt alle 15 auf 1; alle angekreuzt → Text „Alle abwählen" + Klick setzt alle 15 auf 0. Label zeigt immer die nächste Aktion. **Scope: nur die 15 Palette-Checkboxen** (Hex-Feld bleibt unberührt). Label-`command`-Sync über alle Palette-Checkboxen. |
+| **P12-FR-2** | Farbauswahl als eigenes Dropdown | Die farbspezifischen Widgets („Markerfarben erhalten"-Label + Button + 15 Palette-Units + „Zusätzliche Hex-Farben"-Label + Hex-`Entry` + Hinweis) wandern in ein neues `colour_frame` (Kind von `advanced_frame`). Ein neuer innerer Toggle-Button („▸ Markerfarben & Hex-Farben") schaltet es per `grid()`/`grid_forget()` um — **collapsed by default**, State bleibt beim Zu-/Aufklappen erhalten. |
+| **P12-FR-3** | Gating an „Invert colours" | „Invert colours"-Checkbox hat `command=_on_invert_changed`: **AUS** → innerer Toggle wird **versteckt** + `colour_frame` wird forced-collapsed (Farbauswahl irrelevant ohne Invert). **AN** → innerer Toggle wird sichtbar (wieder zugeklappt; Auswahl bleibt erhalten). Startzustand: invert default ON → Toggle sichtbar, Farbauswahl zugeklappt. |
+
+### 12.2 Abweichungen (dokumentiert)
+
+| # | Abweichung | Begründung |
+|---|------------|-----------|
+| **P12-D-1** | Ohne „Invert colours" wird die Farbauswahl **versteckt** (kein deaktivierter Toggle) | Die Farbauswahl ist ohne Invert wirkungslos (Farben blieben ohnehin unverändert); verstecken = weniger Clutter + klares Signal der Abhängigkeit. Die Auswahl (Checkboxen + Hex) bleibt intern erhalten und kommt mit invert AN zurück. |
+| **P12-D-2** | „Alle auswählen/abwählen" berührt **nicht** das Hex-Feld | Der Button ist eine Checkbox-Auswahl-Maske, keine Texteingabe; ein „alle Hex löschen" wäre eine andere Aktion und nicht gewünscht. |
+
+---
+
+*Phase 12 addendum:* 2026-12-02, **Supervisor**
+
+---

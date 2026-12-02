@@ -13,11 +13,20 @@ The GUI mirrors the CLI options but presents them in a graphical form:
 * Options: "Auf Board zuschneiden" (crop, on by default) and the
   *Target background* combobox (complement or pure white) stay directly
   visible.  The advanced options (ADR 0011, D1) live in a collapsible
-  section (collapsed by default): the *Invert colours* checkbox, four
-  *Markerfarben erhalten* checkboxes (Rot/Grün/Blau/Gelb — default
-  Rot+Grün, i.e. today's ``keep_colors={red, green}``) and the
+  section (collapsed by default): the *Invert colours* checkbox and — only
+  while *Invert colours* is checked, since with inversion off there is
+  nothing to keep un-inverted (ADR 0013, D3) — a second collapsible
+  sub-section (*Markerfarben & Hex-Farben*, ADR 0013, D2) holding the
+  *Markerfarben erhalten* palette — one checkbox **per whiteboard marker
+  colour** (each with a colour swatch), replacing the former four generic
+  Rot/Grün/Blau/Gelb checkboxes (ADR 0012, D2/D3) — plus the
   *Zusätzliche Hex-Farben* entry (explicit hex colours / ranges such as
-  ``FF0000, 00FF00, 000001-0000FF`` left un-inverted, ADR 0004).
+  ``FF0000, 00FF00, 000001-0000FF`` left un-inverted, ADR 0004).  A single
+  "Alle auswählen"/"Alle abwählen" button (one button, switching label that
+  always names the next action, ADR 0013, D1) checks or unchecks all 15
+  palette colours at once (the hex entry is not affected).  A checked
+  palette colour and any hex entry are kept un-inverted (fed to
+  ``keep_segments``); the default checks are the board's red + green markers.
 * A *Preview* button that shows the first page before/after processing.
 * A *Run* button that processes the entire document and displays a progress
   bar.  On success a "Done" dialog (own ``Toplevel``) offers the button
@@ -32,6 +41,7 @@ import logging
 import queue
 import threading
 from pathlib import Path
+from typing import Tuple
 from tkinter import (
     Tk,
     Frame,
@@ -55,8 +65,9 @@ import numpy as np
 from . import processing
 from .cli import _plan_jobs, parse_keep_hex
 from .diagnostics import diagnose_pdf
+from .palette import DEFAULT_KEEP_HEXES, WHITEBOARD_PALETTE
 from .pdfpipeline import NO_BOARD_SUMMARY, process_pdf
-from .processing import SmartboardError
+from .processing import HexSegment, SmartboardError
 from .reveal import reveal_output
 
 logger = logging.getLogger(__name__)
@@ -64,17 +75,6 @@ logger = logging.getLogger(__name__)
 #: Choices for the target-background combobox (index 0 = strict complement,
 #: index 1 = pure white).
 BG_TARGET_CHOICES = ("Complement (255 − v)", "Reinweiß (255,255,255)")
-
-#: (widget attribute, CLI colour name) pairs for the "Markerfarben
-#: erhalten" checkboxes (ADR 0011, D1 — replaces the fixed
-#: keep_colors={red, green} of ADR 0005 D2).  Defaults: red + green
-#: checked (= the historical default behaviour).
-MARKER_COLOUR_VARS = (
-    ("keep_red_var", "Rot", "red"),
-    ("keep_green_var", "Grün", "green"),
-    ("keep_blue_var", "Blau", "blue"),
-    ("keep_yellow_var", "Gelb", "yellow"),
-)
 
 
 class SmartboardGUI:
@@ -137,7 +137,7 @@ class SmartboardGUI:
         )
         self.bg_combo.grid(row=1, column=1, columnspan=2, sticky="w", padx=5)
 
-        # ---------- Advanced options (ADR 0011, D1) ----------
+        # ---------- Advanced options (ADR 0011, D1; ADR 0012 palette; ADR 0013) ----------
         # Collapsed by default so the beginner view stays minimal.  The
         # toggle button is walked by _set_controls_state() like every other
         # control (disabled while a run is in progress).
@@ -151,32 +151,95 @@ class SmartboardGUI:
         # frame, so expanding never resets an option's state.
         self.advanced_frame = Frame(self.master)
         self.invert_var = IntVar(value=1)
+        # ADR 0013, D3: the "Invert colours" checkbox gates the whole colour
+        # selection — with inversion OFF there is nothing to keep un-inverted,
+        # so the palette + hex entry are meaningless and get hidden.
         Checkbutton(
-            self.advanced_frame, text="Invert colours", variable=self.invert_var
-        ).grid(row=0, column=0, columnspan=4, sticky="w")
+            self.advanced_frame,
+            text="Invert colours",
+            variable=self.invert_var,
+            command=self._on_invert_changed,
+        ).grid(row=0, column=0, columnspan=2, sticky="w")
+        # ADR 0013, D2: the marker-colour + hex selection lives in its own
+        # collapsible sub-section (colour_frame, a child of advanced_frame),
+        # toggled by an inner button.  colour_frame is NOT gridded initially
+        # (collapsed by default); colour_toggle_btn IS gridded at row 1
+        # because invert_var defaults to 1 (ON), so it starts visible.
+        self.colour_frame = Frame(self.advanced_frame)
+        self.colour_toggle_btn = Button(
+            self.advanced_frame,
+            text="▸ Markerfarben & Hex-Farben",
+            command=self._toggle_colour_section,
+        )
+        self.colour_toggle_btn.grid(row=1, column=0, sticky="w")
+
+        # ---------- Colour selection sub-section (ADR 0013, D2/D4) ----------
+        # Every colour-specific widget lives inside colour_frame so the whole
+        # block is mapped/unmapped at once (never destroyed -> the selection
+        # state survives collapse/expand and invert on/off/on).
         Label(
-            self.advanced_frame, text="Markerfarben erhalten:"
-        ).grid(row=1, column=0, columnspan=4, sticky="w")
-        for col, (attr, label, _cli_name) in enumerate(MARKER_COLOUR_VARS):
-            default_on = _cli_name in ("red", "green")  # historical default
-            setattr(self, attr, IntVar(value=1 if default_on else 0))
+            self.colour_frame,
+            text="Markerfarben erhalten (angekreuzt = wird nicht invertiert):",
+        ).grid(row=0, column=0, columnspan=2, sticky="w")
+        # ADR 0013, D1: one button, two states — the label always names the
+        # NEXT action ("Alle auswählen" unless all 15 are checked, then
+        # "Alle abwählen").  Scope: the 15 palette checkboxes only, never the
+        # hex entry (spec P12-D-2).
+        self.palette_select_all_btn = Button(
+            self.colour_frame,
+            text="Alle auswählen",
+            command=self._toggle_select_all_palette,
+        )
+        self.palette_select_all_btn.grid(row=0, column=2, sticky="w", padx=10)
+        # ADR 0012, D2/D3: one checkbox per whiteboard marker colour (the
+        # user's own markers, extracted from wb.pdf), each with a colour
+        # swatch.  This replaces the former four generic Rot/Grün/Blau/Gelb
+        # named-colour checkboxes.  A checked colour is fed to keep_segments
+        # (the same hex-keep mechanism as the field below) as a single-colour
+        # point, so checking it keeps that marker colour un-inverted.
+        self._palette_vars: "dict[str, IntVar]" = {}
+        for idx, (hex_label, _rgb, name) in enumerate(WHITEBOARD_PALETTE):
+            row = 1 + idx // 2  # two colour units per row (ADR 0013, D4)
+            col = idx % 2
+            var = IntVar(value=1 if hex_label in DEFAULT_KEEP_HEXES else 0)
+            self._palette_vars[hex_label] = var
+            unit = Frame(self.colour_frame)
+            unit.grid(row=row, column=col, sticky="w", padx=(0, 10), pady=1)
+            # Swatch: a small solid colour chip.  The thin border keeps light
+            # colours (yellow / light pink) visible against the light window.
+            Label(unit, bg="#" + hex_label, width=2, relief="solid", bd=1).pack(
+                side="left"
+            )
+            # ADR 0013, D1: each palette checkbox keeps the select-all button
+            # label in sync (it always names the next action).
             Checkbutton(
-                self.advanced_frame, text=label, variable=getattr(self, attr)
-            ).grid(row=2, column=col, sticky="w", padx=(0, 14) if col < 3 else 0)
+                unit,
+                text=f"{hex_label} {name}",
+                variable=var,
+                command=self._sync_select_all_label,
+            ).pack(side="left", padx=(3, 0))
         # Explicit hex colours / ranges left un-inverted (ADR 0004); empty =
         # off.  Parsed in the main thread before the worker starts (see
         # _parse_keep_hex); the field is intentionally NOT cleared after a run.
-        # It stays a writable Entry — architecture prep for the later
-        # colour-picker idea (ADR 0011, D4).
-        Label(self.advanced_frame, text="Zusätzliche Hex-Farben:").grid(
-            row=3, column=0, sticky="w"
+        # It stays a writable Entry — the escape hatch for colours NOT in the
+        # palette (e.g. a 16th marker the user finds manually) and prep for
+        # the later colour-picker idea (ADR 0011, D4).
+        hex_row = 1 + (len(WHITEBOARD_PALETTE) + 1) // 2  # first row after the palette
+        Label(self.colour_frame, text="Zusätzliche Hex-Farben:").grid(
+            row=hex_row, column=0, columnspan=2, sticky="w", pady=(4, 0)
         )
-        self.keep_hex_entry = Entry(self.advanced_frame, width=44)
-        self.keep_hex_entry.grid(row=3, column=1, columnspan=3, sticky="w", padx=5)
+        self.keep_hex_entry = Entry(self.colour_frame, width=44)
+        self.keep_hex_entry.grid(
+            row=hex_row + 1, column=0, columnspan=2, sticky="w", padx=5
+        )
         Label(
-            self.advanced_frame,
-            text="(z.B. FF0000, 00FF00, 000001-0000FF — leer = aus)",
-        ).grid(row=4, column=0, columnspan=4, sticky="w")
+            self.colour_frame,
+            text="(z.B. FF0000, 00FF00, 000001-0000FF — leer = aus; "
+            "auch für Farben ohne Checkbox oben)",
+        ).grid(row=hex_row + 2, column=0, columnspan=2, sticky="w")
+        # ADR 0013, D1: initialize the select-all label once (default = only
+        # the red + green markers checked -> not all -> "Alle auswählen").
+        self._sync_select_all_label()
 
         # ---------- Preview ----------
         preview_frame = Frame(self.master)
@@ -193,25 +256,40 @@ class SmartboardGUI:
         self.progress.pack(fill="x", expand=True, side="left", padx=5)
 
     def _transform_options(self) -> dict:
-        """Current transformation options (target background + kept colours).
+        """Current transformation options (target background + empty
+        ``keep_colors``).
 
         Read in the calling (main) thread and handed over as plain values –
         the same rule the thread-safe event queue is built on.
 
-        ``keep_colors`` is the set of checked "Markerfarben erhalten"
-        checkboxes (ADR 0011, D1 — replaces the fixed ``{red, green}`` of
-        ADR 0005 D2); the defaults (Rot+Grün checked) reproduce the
-        historical behaviour exactly.
+        The GUI no longer exposes the named marker colours (red/green/blue/
+        yellow) — those were replaced by the whiteboard palette checkboxes
+        (ADR 0012, D2/D3), which feed ``keep_segments`` instead (see
+        :meth:`_palette_keep_segments`).  So the GUI always passes an empty
+        ``keep_colors`` set: the named-colour heuristic of
+        :func:`smartboard_invert.processing.color_mask` stays CLI-only
+        (``--keep-colors``).
         """
-        keep = {
-            cli_name
-            for attr, _label, cli_name in MARKER_COLOUR_VARS
-            if getattr(self, attr).get()
-        }
         return {
             "bg_target": None if self.bg_var.get() == BG_TARGET_CHOICES[0] else (255, 255, 255),
-            "keep_colors": frozenset(keep),
+            "keep_colors": frozenset(),
         }
+
+    def _palette_keep_segments(self) -> "Tuple[HexSegment, ...]":
+        """Single-colour keep-segments for every checked palette colour.
+
+        ADR 0012, D3: each checked palette colour becomes a point-segment
+        ``((r, g, b), (r, g, b))`` in user-facing **RGB** — exactly the shape
+        :func:`smartboard_invert.cli.parse_keep_hex` produces for a single
+        ``RRGGBB`` token — so palette colours and the hex entry feed
+        :func:`smartboard_invert.processing.hex_keep_mask` identically.
+        """
+        segments = []
+        for hex_label, (r, g, b), _name in WHITEBOARD_PALETTE:
+            if self._palette_vars[hex_label].get():
+                point = (r, g, b)
+                segments.append((point, point))
+        return tuple(segments)
 
     def _toggle_advanced(self) -> None:
         """Show/hide the advanced options frame (ADR 0011, D1).
@@ -234,6 +312,71 @@ class SmartboardGUI:
         self.master.update_idletasks()
         height = max(700, self.master.winfo_reqheight())
         self.master.geometry(f"660x{height}")
+
+    def _on_invert_changed(self) -> None:
+        """Gate the whole colour selection on "Invert colours" (ADR 0013, D3).
+
+        Inversion OFF -> nothing would be inverted, so the palette + hex
+        entry are meaningless: the inner toggle button is hidden (not just
+        disabled) and an open section is force-collapsed.  Inversion ON ->
+        the toggle reappears below the checkbox; the section itself stays
+        collapsed (the user expands it explicitly).  Only map/unmap, so the
+        selection state always survives an on/off/on cycle.
+        """
+        if self.invert_var.get():
+            self.colour_toggle_btn.grid(row=1, column=0, sticky="w")
+        else:
+            self.colour_toggle_btn.grid_forget()
+            self.colour_frame.grid_forget()  # forced-collapse: irrelevant w/o invert
+            # keep the toggle prefix in sync with the (now collapsed) section:
+            # without this, a section that was OPEN when invert switched off
+            # would re-appear (after invert ON) still reading "▾" while actually
+            # closed (ADR 0013, D3).
+            self.colour_toggle_btn.configure(text="▸ Markerfarben & Hex-Farben")
+        self._adjust_window_height()
+
+    def _toggle_colour_section(self) -> None:
+        """Show/hide the colour-selection sub-section (ADR 0013, D2).
+
+        Mirrors the outer _toggle_advanced(): only map/unmap
+        (grid/grid_forget), never destroy — collapsing loses no checkbox or
+        hex state.  While "Invert colours" is OFF the section is irrelevant,
+        so the toggle is a no-op (the button is hidden anyway).
+        """
+        if not self.invert_var.get():
+            return
+        if self.colour_frame.winfo_manager():
+            self.colour_frame.grid_forget()
+            self.colour_toggle_btn.configure(text="▸ Markerfarben & Hex-Farben")
+        else:
+            self.colour_frame.grid(row=2, column=0, columnspan=2, sticky="w")
+            self.colour_toggle_btn.configure(text="▾ Markerfarben & Hex-Farben")
+        self._adjust_window_height()
+
+    def _all_palette_checked(self) -> bool:
+        """True when all 15 palette checkboxes are checked."""
+        return all(var.get() for var in self._palette_vars.values())
+
+    def _sync_select_all_label(self) -> None:
+        """ADR 0013, D1: the select-all button always names the NEXT action
+        ("Alle abwählen" when all 15 are checked, else "Alle auswählen")."""
+        self.palette_select_all_btn.configure(
+            text="Alle abwählen" if self._all_palette_checked() else "Alle auswählen"
+        )
+
+    def _select_all_palette(self, select: bool) -> None:
+        """Set all 15 palette checkboxes (the hex entry is NOT touched,
+        ADR 0013, D1 / spec P12-D-2).  A programmatic ``var.set()`` does not
+        fire the checkboxes' command callbacks, so the button label is
+        synced manually."""
+        for var in self._palette_vars.values():
+            var.set(1 if select else 0)
+        self._sync_select_all_label()
+
+    def _toggle_select_all_palette(self) -> None:
+        """ADR 0013, D1: the select-all button's command — select everything
+        when not all 15 are checked, unselect everything otherwise."""
+        self._select_all_palette(select=not self._all_palette_checked())
 
     def _parse_keep_hex(self):
         """Parse the hex-keep entry (main thread, single choke point).
@@ -295,9 +438,12 @@ class SmartboardGUI:
         try:
             # Validate the hex-keep entry in the main thread BEFORE the
             # (potentially slow) render — fail fast like start_processing.
-            keep_segments = self._parse_keep_hex()
-            if keep_segments is None:
+            hex_segments = self._parse_keep_hex()
+            if hex_segments is None:
                 return
+            # ADR 0012, D3: checked palette colours + the hex entry, both as
+            # keep-segments (unioned by hex_keep_mask).
+            keep_segments = self._palette_keep_segments() + hex_segments
             # ADR 0009: fixed internal DPI (pdf_to_images default = 150)
             images = processing.pdf_to_images(pdf_path)
             if not images:
@@ -353,9 +499,12 @@ class SmartboardGUI:
             return
         # Validate the hex-keep entry first (main thread): on an error the
         # dialog is shown and the run is aborted WITHOUT disabling controls.
-        keep_segments = self._parse_keep_hex()
-        if keep_segments is None:
+        hex_segments = self._parse_keep_hex()
+        if hex_segments is None:
             return
+        # ADR 0012, D3: checked palette colours + the hex entry, both as
+        # keep-segments (unioned by hex_keep_mask).
+        keep_segments = self._palette_keep_segments() + hex_segments
         # ADR 0011, D2: pre-check a single-file input for file-level
         # problems (password-protected / damaged / no pages / missing)
         # BEFORE anything else runs — fail-fast with a clear dialog, no

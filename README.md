@@ -198,14 +198,24 @@ start.bat         # Windows
   (default) or *Reinweiß (255,255,255)*
 - **▸ Erweiterte Optionen** — collapsible section (collapsed by default,
   since v0.9.0-dev) with the less frequently used options:
-  - **Invert colours** — apply the inversion (default: on)
-  - **Markerfarben erhalten** — keep the selected marker colours
-    un-inverted: Rot / Grün / Blau / Gelb (default: Rot + Grün, as before;
-    the `--keep-colors` option is now reachable from the GUI)
-  - **Zusätzliche Hex-Farben** — explicit hex colours / ranges left
-    un-inverted, same syntax as `--keep-hex` (e.g. `FF0000, 00FF00,
-    000001-0000FF`; empty = off, since v0.6.0). Free `R,G,B` target
-    backgrounds remain CLI-only
+  - **Invert colours** — apply the inversion (default: on). The colour
+    selection below is only shown while this is on (with inversion off there
+    is nothing to keep un-inverted)
+  - **▸ Markerfarben & Hex-Farben** — a second collapsible sub-section
+    (collapsed by default) shown only while *Invert colours* is on:
+    - **Alle auswählen / Alle abwählen** — one button, switching label, that
+      checks or unchecks all 15 marker colours at once (the hex field is not
+      affected)
+    - **Markerfarben erhalten** — one checkbox **per whiteboard marker
+      colour**, each with a small colour swatch (since v0.10.0-dev, replacing
+      the former four generic Rot/Grün/Blau/Gelb boxes): checking a colour
+      keeps it un-inverted. The default checks are the board's red (`F75858`)
+      + green (`33A34D`) markers
+    - **Zusätzliche Hex-Farben** — explicit hex colours / ranges left
+      un-inverted, same syntax as `--keep-hex` (e.g. `FF0000, 00FF00,
+      000001-0000FF`; empty = off, since v0.6.0). This is the escape hatch
+      for any colour **not** in the palette above (e.g. a 16th marker). Free
+      `R,G,B` target backgrounds remain CLI-only
 - **Preview first page** — original and processed page side by side
 - **Run** — processes with a progress bar; the Done dialog then reports the
   output location and offers **Speicherordner öffnen**, which opens the
@@ -223,9 +233,10 @@ smartboard_invert/
   pdfpipeline.py  # process_pdf(): output strategies, verification, debug
   vectorops.py    # Vector-preserving inversion (content-stream rewrite)
   diagnostics.py  # Read-only file-level diagnosis for clear error messages
-  reveal.py       # "Speicherordner öffnen": open the file manager at the output
-  cli.py          # Batch CLI with JSON config support
-  gui.py          # Tkinter GUI
+   reveal.py       # "Speicherordner öffnen": open the file manager at the output
+   palette.py      # Whiteboard marker palette (GUI colour checkboxes, ADR 0012)
+   cli.py          # Batch CLI with JSON config support
+   gui.py          # Tkinter GUI
   __main__.py     # python -m smartboard_invert entry point
 docs/adr/         # Architecture decision records
 tests/            # pytest suite with synthetic PDF fixtures (ground truth)
