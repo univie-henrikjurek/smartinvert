@@ -398,3 +398,34 @@ Branch `feature/whiteboard-palette` (von `main` v0.9.0).
 *Phase 11 addendum:* 2026-12-02, **Supervisor**
 
 ---
+
+## Phase 12 — GUI-QoL-Verfeinerung: „Alle auswählen/abwählen" + Invert-gated Farbauswahl-Dropdown (v0.10.0-dev, 2026-12-02)
+
+User-Anfrage auf `feature/gui-qol-standalone`: (1) einen zusätzlichen Button in
+der Farbauswahl „markiere/demarkiere alle" (gern mit switchendem Label je nach
+Zustand), und (2) die Farbauswahl in ein Dropdown machen, das **nur**
+ausklappt, wenn die „Invert colours"-Checkbox angehakt ist (ohne Invert ist die
+Farbauswahl unnötig). Grundlage:
+[ADR 0013](docs/adr/0013-palette-select-all-und-invert-gated-farbdropdown.md).
+Branch `feature/gui-qol-standalone` (= GUI-QoL + Whiteboard-Palette).
+
+### 12.1 Anforderungen
+
+| # | Anforderung | Beschreibung |
+|---|-------------|--------------|
+| **P12-FR-1** | „Alle auswählen/abwählen"-Button | Ein Button in der Farbauswahl-Fläche, rechts neben dem „Markerfarben erhalten"-Label. **Ein Button, zwei Zustände:** nicht alle Palette-Checkboxen angekreuzt → Text „Alle auswählen" + Klick setzt alle 15 auf 1; alle angekreuzt → Text „Alle abwählen" + Klick setzt alle 15 auf 0. Label zeigt immer die nächste Aktion. **Scope: nur die 15 Palette-Checkboxen** (Hex-Feld bleibt unberührt). Label-`command`-Sync über alle Palette-Checkboxen. |
+| **P12-FR-2** | Farbauswahl als eigenes Dropdown | Die farbspezifischen Widgets („Markerfarben erhalten"-Label + Button + 15 Palette-Units + „Zusätzliche Hex-Farben"-Label + Hex-`Entry` + Hinweis) wandern in ein neues `colour_frame` (Kind von `advanced_frame`). Ein neuer innerer Toggle-Button („▸ Markerfarben & Hex-Farben") schaltet es per `grid()`/`grid_forget()` um — **collapsed by default**, State bleibt beim Zu-/Aufklappen erhalten. |
+| **P12-FR-3** | Gating an „Invert colours" | „Invert colours"-Checkbox hat `command=_on_invert_changed`: **AUS** → innerer Toggle wird **versteckt** + `colour_frame` wird forced-collapsed (Farbauswahl irrelevant ohne Invert). **AN** → innerer Toggle wird sichtbar (wieder zugeklappt; Auswahl bleibt erhalten). Startzustand: invert default ON → Toggle sichtbar, Farbauswahl zugeklappt. |
+
+### 12.2 Abweichungen (dokumentiert)
+
+| # | Abweichung | Begründung |
+|---|------------|-----------|
+| **P12-D-1** | Ohne „Invert colours" wird die Farbauswahl **versteckt** (kein deaktivierter Toggle) | Die Farbauswahl ist ohne Invert wirkungslos (Farben blieben ohnehin unverändert); verstecken = weniger Clutter + klares Signal der Abhängigkeit. Die Auswahl (Checkboxen + Hex) bleibt intern erhalten und kommt mit invert AN zurück. |
+| **P12-D-2** | „Alle auswählen/abwählen" berührt **nicht** das Hex-Feld | Der Button ist eine Checkbox-Auswahl-Maske, keine Texteingabe; ein „alle Hex löschen" wäre eine andere Aktion und nicht gewünscht. |
+
+---
+
+*Phase 12 addendum:* 2026-12-02, **Supervisor**
+
+---

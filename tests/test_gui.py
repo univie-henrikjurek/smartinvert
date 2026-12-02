@@ -898,3 +898,311 @@ class TestDoneDialog:
         )
         assert "unchanged copy of the input" not in self._label_text(win)
         win.destroy()
+
+
+class TestSelectAllButton:
+    """ADR 0013, D1 / P12-FR-1: the "Alle auswählen/abwählen" button — one
+    button, two states; the label always names the NEXT action.  Scope: the
+    15 palette checkboxes only, the hex entry is never touched (P12-D-2)."""
+
+    def _palette_checkbox(self, app, hex_label):
+        """The palette Checkbutton for ``hex_label``.
+
+        Matched by its unique displayed text ``"<HEX> <german_name>"`` (from
+        ``WHITEBOARD_PALETTE``) — stable across Python versions, unlike
+        ``cget("variable")`` whose return type varies by interpreter.
+        """
+        from tkinter import Checkbutton
+        from smartboard_invert.palette import WHITEBOARD_PALETTE
+
+        expected_text = next(
+            f"{hexl} {name}"
+            for hexl, _rgb, name in WHITEBOARD_PALETTE
+            if hexl == hex_label
+        )
+
+        def walk(widget):
+            for child in widget.winfo_children():
+                if isinstance(child, Checkbutton) and str(child.cget("text")) == expected_text:
+                    return child
+                found = walk(child)
+                if found is not None:
+                    return found
+            return None
+
+        found = walk(app.colour_frame)
+        assert found is not None, f"no palette Checkbutton for {hex_label}"
+        return found
+
+    def test_button_initial_label_names_next_action(self, tk_root):
+        """The button starts as "Alle auswählen": the default (red + green
+        checked) is NOT the all-checked state, so the next action is
+        selecting everything (ADR 0013, D1 initialization)."""
+        app = gui.SmartboardGUI(tk_root)
+        assert not app._all_palette_checked()
+        assert app.palette_select_all_btn.cget("text") == "Alle auswählen"
+
+    def test_select_all_from_partial_state_checks_everything(self, tk_root):
+        """P12-FR-1: not all checked -> a real click (invoke) on the button
+        sets all 15 palette checkboxes to 1 and the label switches to
+        "Alle abwählen"."""
+        app = gui.SmartboardGUI(tk_root)
+        # default state = only F75858 (Rot) + 33A34D (Grün) checked
+        assert not app._all_palette_checked()
+        app.palette_select_all_btn.invoke()
+        for hex_label, var in app._palette_vars.items():
+            assert var.get() == 1, f"{hex_label} must be checked after select-all"
+        assert app.palette_select_all_btn.cget("text") == "Alle abwählen"
+
+    def test_select_all_from_full_state_unchecks_everything(self, tk_root):
+        """P12-FR-1: all checked -> a real click (invoke) on the button sets
+        all 15 palette checkboxes to 0 and the label switches back to
+        "Alle auswählen". Uses invoke() like the select-direction test so the
+        button's command wiring is verified symmetrically."""
+        app = gui.SmartboardGUI(tk_root)
+        for var in app._palette_vars.values():
+            var.set(1)
+        app.palette_select_all_btn.invoke()
+        for hex_label, var in app._palette_vars.items():
+            assert var.get() == 0, f"{hex_label} must be unchecked after unselect-all"
+        assert app.palette_select_all_btn.cget("text") == "Alle auswählen"
+
+    def test_select_all_does_not_touch_the_hex_entry(self, tk_root):
+        """P12-D-2: the select-all button is a checkbox mask only — the hex
+        field keeps its content in BOTH directions."""
+        app = gui.SmartboardGUI(tk_root)
+        app.keep_hex_entry.delete(0, "end")
+        app.keep_hex_entry.insert(0, "FF0000")
+        app._toggle_select_all_palette()  # default (not all) -> select all
+        assert app.keep_hex_entry.get() == "FF0000", (
+            "select-all must not clear the hex field (P12-D-2)"
+        )
+        app._toggle_select_all_palette()  # now all -> unselect all
+        assert app.keep_hex_entry.get() == "FF0000", (
+            "unselect-all must not clear the hex field (P12-D-2)"
+        )
+
+    def test_label_syncs_via_checkbox_command_reaching_all(self, tk_root):
+        """P12-FR-1 Label-Sync via the REAL Checkbutton command callback:
+        14 of 15 are checked programmatically (var.set() fires no command),
+        then the 15th checkbox is clicked (invoke) -> its
+        command=self._sync_select_all_label fires -> all 15 checked -> the
+        button label switches to "Alle abwählen"."""
+        app = gui.SmartboardGUI(tk_root)
+        for hex_label, var in app._palette_vars.items():
+            if hex_label != "1985E8":
+                var.set(1)
+        assert app.palette_select_all_btn.cget("text") == "Alle auswählen", (
+            "the programmatic var.set() must NOT have synced the label"
+        )
+        self._palette_checkbox(app, "1985E8").invoke()
+        assert app._all_palette_checked()
+        assert app.palette_select_all_btn.cget("text") == "Alle abwählen"
+
+    def test_label_syncs_via_checkbox_command_back_to_not_all(self, tk_root):
+        """Inverse direction of the callback sync: all 15 on, then one
+        checkbox is clicked (invoke) -> 14 checked -> command fires -> the
+        label switches back to "Alle auswählen"."""
+        app = gui.SmartboardGUI(tk_root)
+        app._select_all_palette(select=True)
+        assert app.palette_select_all_btn.cget("text") == "Alle abwählen"
+        self._palette_checkbox(app, "F75858").invoke()
+        assert app._palette_vars["F75858"].get() == 0
+        assert not app._all_palette_checked()
+        assert app.palette_select_all_btn.cget("text") == "Alle auswählen"
+
+
+class TestInvertGatedColourSection:
+    """ADR 0013, D2/D3 / P12-FR-2, P12-FR-3, P12-D-1: the colour selection
+    lives in its own collapsible sub-section (``colour_frame``, child of
+    ``advanced_frame``) gated on "Invert colours" — OFF hides the inner
+    toggle and force-collapses the section, ON restores the toggle (section
+    stays collapsed).  The selection state (checkboxes + hex) survives all
+    of it: only map/unmap, never destroy."""
+
+    def _invert_checkbox(self, app):
+        """The "Invert colours" Checkbutton (a direct child of
+        advanced_frame)."""
+        from tkinter import Checkbutton
+
+        for child in app.advanced_frame.winfo_children():
+            if isinstance(child, Checkbutton) and str(child.cget("text")) == "Invert colours":
+                return child
+        pytest.fail('no "Invert colours" Checkbutton found in advanced_frame')
+
+    def test_start_state_toggle_visible_section_collapsed(self, tk_root):
+        """P12-FR-3 start state: invert default ON -> the inner toggle is
+        gridded (visible, row 1 below the checkbox) while the section
+        itself is collapsed (colour_frame not gridded)."""
+        app = gui.SmartboardGUI(tk_root)
+        assert app.invert_var.get() == 1
+        assert app.colour_toggle_btn.winfo_manager() == "grid"
+        assert app.colour_frame.winfo_manager() == ""
+
+    def test_invert_off_hides_toggle_and_force_collapses_open_section(self, tk_root):
+        """P12-FR-3 / P12-D-1: invert OFF -> the inner toggle is hidden
+        (not just disabled) AND an OPEN section is force-collapsed."""
+        app = gui.SmartboardGUI(tk_root)
+        app._toggle_colour_section()  # open the section first
+        assert app.colour_frame.winfo_manager() == "grid"
+        app.invert_var.set(0)
+        app._on_invert_changed()
+        assert app.colour_toggle_btn.winfo_manager() == "", (
+            "the inner toggle must be hidden while invert is off (P12-D-1)"
+        )
+        assert app.colour_frame.winfo_manager() == "", (
+            "an open section must be force-collapsed while invert is off"
+        )
+
+    def test_invert_on_restores_toggle_without_reopening_section(self, tk_root):
+        """P12-FR-3 / ADR limitation 3: invert OFF->ON makes the toggle
+        visible again, but the section is NOT auto-expanded (the previous
+        open state is deliberately not restored)."""
+        app = gui.SmartboardGUI(tk_root)
+        app._toggle_colour_section()  # open
+        assert app.colour_frame.winfo_manager() == "grid"
+        app.invert_var.set(0)
+        app._on_invert_changed()      # hide + force-collapse
+        app.invert_var.set(1)
+        app._on_invert_changed()      # restore visibility
+        assert app.colour_toggle_btn.winfo_manager() == "grid"
+        assert app.colour_frame.winfo_manager() == "", (
+            "the section must stay collapsed after an off->on cycle"
+        )
+        assert str(app.colour_toggle_btn.cget("text")) == "▸ Markerfarben & Hex-Farben", (
+            "the toggle prefix must read '▸' (closed) even though the section "
+            "was OPEN before invert switched off — ADR 0013, D3 prefix reset"
+        )
+
+    def test_invert_checkbox_command_triggers_gating(self, tk_root):
+        """P12-FR-3: the "Invert colours" Checkbutton carries
+        command=_on_invert_changed — clicking the REAL widget (invoke) both
+        flips the variable and gates the colour selection; clicking it
+        again restores the toggle."""
+        app = gui.SmartboardGUI(tk_root)
+        self._invert_checkbox(app).invoke()
+        assert app.invert_var.get() == 0
+        assert app.colour_toggle_btn.winfo_manager() == ""
+        assert app.colour_frame.winfo_manager() == ""
+        self._invert_checkbox(app).invoke()
+        assert app.invert_var.get() == 1
+        assert app.colour_toggle_btn.winfo_manager() == "grid"
+        assert app.colour_frame.winfo_manager() == ""
+
+    def test_section_toggle_is_noop_while_invert_off(self, tk_root):
+        """Edge: with invert OFF the section is irrelevant, so
+        _toggle_colour_section() is a no-op (the hidden button cannot be
+        clicked anyway) — the section stays collapsed."""
+        app = gui.SmartboardGUI(tk_root)
+        app.invert_var.set(0)
+        app._on_invert_changed()
+        app._toggle_colour_section()
+        assert app.colour_frame.winfo_manager() == ""
+        assert "▸" in str(app.colour_toggle_btn.cget("text"))
+
+    def test_palette_and_hex_state_survive_invert_cycle(self, tk_root):
+        """P12-D-1 / ADR D3: the selection (checkbox states + hex text) is
+        only mapped/unmapped, never destroyed — it survives
+        invert OFF -> ON unchanged."""
+        app = gui.SmartboardGUI(tk_root)
+        app._palette_vars["F75858"].set(0)   # uncheck the default red
+        app._palette_vars["1985E8"].set(1)   # check blue
+        app.keep_hex_entry.delete(0, "end")
+        app.keep_hex_entry.insert(0, "000001-0000FF")
+        app.invert_var.set(0)
+        app._on_invert_changed()
+        app.invert_var.set(1)
+        app._on_invert_changed()
+        assert app._palette_vars["F75858"].get() == 0, "red must stay unchecked"
+        assert app._palette_vars["1985E8"].get() == 1, "blue must stay checked"
+        assert app._palette_vars["33A34D"].get() == 1, (
+            "the untouched default green stays checked"
+        )
+        assert app.keep_hex_entry.get() == "000001-0000FF", "the hex text must survive"
+
+    def test_section_expand_collapse_preserves_state_and_switches_manager(self, tk_root):
+        """P12-FR-2: the inner toggle maps/unmaps colour_frame
+        (winfo_manager "grid" <-> "") and switches the "▸"/"▾" prefix; the
+        selection state survives the cycle."""
+        app = gui.SmartboardGUI(tk_root)
+        app._palette_vars["F75858"].set(0)
+        app._palette_vars["FF449C"].set(1)
+        app.keep_hex_entry.insert(0, "123456")
+        assert "▸" in str(app.colour_toggle_btn.cget("text"))
+        app._toggle_colour_section()  # expand
+        assert app.colour_frame.winfo_manager() == "grid"
+        assert "▾" in str(app.colour_toggle_btn.cget("text"))
+        app._toggle_colour_section()  # collapse
+        assert app.colour_frame.winfo_manager() == ""
+        assert "▸" in str(app.colour_toggle_btn.cget("text"))
+        assert app._palette_vars["F75858"].get() == 0
+        assert app._palette_vars["FF449C"].get() == 1
+        assert app.keep_hex_entry.get() == "123456"
+
+    def test_colour_widgets_live_in_colour_frame_not_advanced_frame(self, tk_root):
+        """P12-FR-2 / ADR D4 structure: the 15 palette checkboxes, the hex
+        entry and the select-all button are (recursive) descendants of
+        colour_frame — NOT direct children of advanced_frame, whose direct
+        children are exactly the Invert checkbox, colour_frame itself and
+        the inner toggle button."""
+        from tkinter import Checkbutton
+
+        app = gui.SmartboardGUI(tk_root)
+
+        def walk(widget):
+            for child in widget.winfo_children():
+                yield child
+                yield from walk(child)
+
+        descendants = list(walk(app.colour_frame))
+        ids = {id(w) for w in descendants}
+        assert id(app.keep_hex_entry) in ids, "the hex entry must live in colour_frame"
+        assert id(app.palette_select_all_btn) in ids, (
+            "the select-all button must live in colour_frame"
+        )
+        # all 15 palette checkboxes (matched via their bound IntVar's Tcl name)
+        palette_checkbuttons = [
+            w
+            for w in descendants
+            if isinstance(w, Checkbutton)
+            and any(
+                str(w.cget("variable")) == var._name
+                for var in app._palette_vars.values()
+            )
+        ]
+        assert len(palette_checkbuttons) == 15, (
+            f"expected 15 palette checkboxes inside colour_frame, "
+            f"found {len(palette_checkbuttons)}"
+        )
+        # ... and none of them is a DIRECT child of advanced_frame
+        direct_children = app.advanced_frame.winfo_children()
+        direct_ids = {id(c) for c in direct_children}
+        assert id(app.keep_hex_entry) not in direct_ids
+        assert id(app.palette_select_all_btn) not in direct_ids
+        for w in palette_checkbuttons:
+            assert id(w) not in direct_ids, (
+                "palette checkboxes must not be direct children of advanced_frame"
+            )
+        assert id(app.colour_frame) in direct_ids
+        assert id(app.colour_toggle_btn) in direct_ids
+        assert len(direct_children) == 3, (
+            "advanced_frame must contain exactly: Invert checkbox, colour_frame, "
+            "inner toggle button"
+        )
+
+    def test_controls_state_walk_disables_new_buttons_even_when_section_unmapped(
+        self, tk_root
+    ):
+        """ADR 0013 (Konsequenzen): the recursive ``_set_controls_state()``
+        walk covers the NEW controls (select-all button + inner toggle) even
+        while ``colour_frame`` is unmapped (collapsed) — a widget removed from
+        its geometry manager stays in ``winfo_children()``.  Pins the ADR claim
+        that the existing disable/re-enable walk needs no change for Phase 12."""
+        app = gui.SmartboardGUI(tk_root)
+        assert app.colour_frame.winfo_manager() == ""  # collapsed at start
+        app._set_controls_state("disabled")
+        assert str(app.palette_select_all_btn.cget("state")) == "disabled"
+        assert str(app.colour_toggle_btn.cget("state")) == "disabled"
+        app._reset_ui()
+        assert str(app.palette_select_all_btn.cget("state")) == "normal"
+        assert str(app.colour_toggle_btn.cget("state")) == "normal"
