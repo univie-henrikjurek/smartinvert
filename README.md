@@ -201,6 +201,10 @@ start.bat         # Windows
   - **Invert colours** — apply the inversion (default: on). The colour
     selection below is only shown while this is on (with inversion off there
     is nothing to keep un-inverted)
+  - **Stiftfarben auch invertieren** — the four base marker colours (rot /
+    grün / blau / gelb, detected by channel dominance) are kept un-inverted by
+    default; check this box to invert them as well (since v0.11.0-dev). This
+    is independent of the concrete palette colours in the sub-section below
   - **▸ Markerfarben & Hex-Farben** — a second collapsible sub-section
     (collapsed by default) shown only while *Invert colours* is on:
     - **Alle auswählen / Alle abwählen** — one button, switching label, that

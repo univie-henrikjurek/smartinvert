@@ -19,6 +19,7 @@ pytest.importorskip("tkinter")
 
 from smartboard_invert import gui  # noqa: E402
 from smartboard_invert.pdfpipeline import PageResult, ProcessResult  # noqa: E402
+from smartboard_invert.processing import KEEPABLE_COLORS  # noqa: E402
 
 
 @pytest.fixture
@@ -118,8 +119,10 @@ class TestCropCheckbox:
 class TestSimplifiedOptions:
     """ADR 0005, D1/D2: the legacy CLAHE / noise-cleaning checkboxes are gone
     from the GUI.  The marker-colour controls are now the whiteboard palette
-    (ADR 0012), which feeds ``keep_segments`` — the GUI passes
-    ``keep_colors=frozenset()`` (P11-D-2)."""
+    (ADR 0012), which feeds ``keep_segments``; since ADR 0014 the GUI passes
+    ``keep_colors=KEEPABLE_COLORS`` by default (the four base marker colours
+    are kept un-inverted; the "Stiftfarben auch invertieren" checkbox removes
+    them from the keep set)."""
 
     def test_removed_controls_do_not_exist(self, tk_root):
         app = gui.SmartboardGUI(tk_root)
@@ -184,9 +187,10 @@ class TestSimplifiedOptions:
         assert "dpi" not in calls[0][1], "GUI must not pass a DPI (ADR 0009)"
 
     def test_default_run_reaches_process_pdf(self, tk_root, monkeypatch, tmp_path):
-        """ADR 0012 / P11-D-1: the untouched default run keeps the board's
-        red + green markers via ``keep_segments`` (not the named
-        ``keep_colors``) and passes an empty ``keep_colors`` set."""
+        """ADR 0012 / P11-D-1 + ADR 0014 / P13-D-1: the untouched default run
+        keeps the board's red + green markers via ``keep_segments`` AND keeps
+        the four base marker colours via ``keep_colors`` (the default-unchecked
+        "Stiftfarben auch invertieren" → ``KEEPABLE_COLORS``)."""
         from smartboard_invert.palette import DEFAULT_KEEP_HEXES, WHITEBOARD_PALETTE
 
         calls = []
@@ -206,8 +210,9 @@ class TestSimplifiedOptions:
         _run_start(app)
         assert calls, "process_pdf was not called"
         kwargs = calls[0][1]
-        # P11-D-2: the GUI no longer passes named colours
-        assert kwargs["keep_colors"] == frozenset()
+        # P13-D-1 (ADR 0014): the default run keeps the four base marker
+        # colours (keep_colors = KEEPABLE_COLORS), independent of the palette
+        assert kwargs["keep_colors"] == KEEPABLE_COLORS
         # P11-FR-3: the default-checked palette colours become keep-segments
         expected_segments = tuple(
             ((r, g, b), (r, g, b))
@@ -270,8 +275,9 @@ class TestAdvancedOptionsSection:
             and not str(w.cget("text")).strip()
             and str(w.cget("relief")) == "solid"
         ]
-        # 15 palette checkboxes + the "Invert colours" checkbox
-        assert len(checkbuttons) == 16, len(checkbuttons)
+        # 15 palette checkboxes + "Invert colours" + "Stiftfarben auch
+        # invertieren" (ADR 0014)
+        assert len(checkbuttons) == 17, len(checkbuttons)
         # one colour swatch per palette colour
         assert len(swatches) == 15, len(swatches)
 
@@ -283,14 +289,15 @@ class TestAdvancedOptionsSection:
         for hex_label, _rgb, _name in WHITEBOARD_PALETTE:
             expected = 1 if hex_label in DEFAULT_KEEP_HEXES else 0
             assert app._palette_vars[hex_label].get() == expected, hex_label
-        # P11-D-2: the GUI passes an empty named-colour set
-        assert app._transform_options()["keep_colors"] == frozenset()
+        # P13-D-1 (ADR 0014): the default keeps the four base marker colours
+        assert app._transform_options()["keep_colors"] == KEEPABLE_COLORS
 
     def test_palette_checked_reaches_process_pdf_as_keep_segments(
         self, tk_root, monkeypatch, tmp_path
     ):
-        """ADR 0012, D3: toggling palette checkboxes changes the keep-segments
-        passed to process_pdf (the named keep_colors stays empty)."""
+        """ADR 0012, D3 + ADR 0014: toggling palette checkboxes changes the
+        keep-segments passed to process_pdf; the named keep_colors stays at
+        its ADR-0014 default (KEEPABLE_COLORS) — the palette is independent."""
         from smartboard_invert.palette import WHITEBOARD_PALETTE
 
         by_hex = {h: rgb for h, rgb, _n in WHITEBOARD_PALETTE}
@@ -316,7 +323,7 @@ class TestAdvancedOptionsSection:
         _run_start(app)
         assert calls, "process_pdf was not called"
         kwargs = calls[0][1]
-        assert kwargs["keep_colors"] == frozenset()
+        assert kwargs["keep_colors"] == KEEPABLE_COLORS  # ADR 0014 default
         segs = kwargs["keep_segments"]
         assert (by_hex["33A34D"], by_hex["33A34D"]) in segs
         assert (by_hex["1985E8"], by_hex["1985E8"]) in segs
@@ -390,7 +397,10 @@ class TestAdvancedOptionsSection:
             app._palette_vars[hex_label].set(0)
         # no checked palette colour + empty hex field -> no keep-segments
         assert app._palette_keep_segments() == ()
-        assert app._transform_options()["keep_colors"] == frozenset()
+        # ADR 0014: with the "Stiftfarben auch invertieren" box unchecked the
+        # base marker colours are still kept — the palette controls
+        # keep_segments, independently of keep_colors
+        assert app._transform_options()["keep_colors"] == KEEPABLE_COLORS
 
 
 class TestKeepHexEntry:
@@ -1185,8 +1195,9 @@ class TestInvertGatedColourSection:
             )
         assert id(app.colour_frame) in direct_ids
         assert id(app.colour_toggle_btn) in direct_ids
-        assert len(direct_children) == 3, (
-            "advanced_frame must contain exactly: Invert checkbox, colour_frame, "
+        assert len(direct_children) == 4, (
+            "advanced_frame must contain exactly: Invert checkbox, "
+            "Stiftfarben-auch-invertieren checkbox (ADR 0014), colour_frame, "
             "inner toggle button"
         )
 
@@ -1206,3 +1217,111 @@ class TestInvertGatedColourSection:
         app._reset_ui()
         assert str(app.palette_select_all_btn.cget("state")) == "normal"
         assert str(app.colour_toggle_btn.cget("state")) == "normal"
+
+
+class TestStiftfarbenInvertCheckbox:
+    """ADR 0014 / P13-FR-1, P13-FR-2: the "Stiftfarben auch invertieren"
+    checkbox controls whether the four base marker colours (``KEEPABLE_COLORS``,
+    channel-dominance heuristic) are kept or inverted.  Default (unchecked) =
+    kept — the sensible whiteboard default (P13-D-1 behaviour change).  It
+    drives ``keep_colors`` only; the palette ``keep_segments`` is independent."""
+
+    def _stiftfarben_checkbox(self, app):
+        """The "Stiftfarben auch invertieren" Checkbutton (a direct child of
+        advanced_frame)."""
+        from tkinter import Checkbutton
+
+        for child in app.advanced_frame.winfo_children():
+            if (
+                isinstance(child, Checkbutton)
+                and str(child.cget("text")) == "Stiftfarben auch invertieren"
+            ):
+                return child
+        pytest.fail('no "Stiftfarben auch invertieren" Checkbutton found')
+
+    def test_checkbox_exists_and_default_unchecked(self, tk_root):
+        """P13-FR-1: the checkbox exists in advanced_frame and defaults to
+        unchecked (0) = the base colours are kept (not inverted)."""
+        app = gui.SmartboardGUI(tk_root)
+        assert self._stiftfarben_checkbox(app) is not None
+        assert app.invert_marker_colours_var.get() == 0
+
+    def test_default_unchecked_keeps_all_base_colours(self, tk_root):
+        """P13-FR-2 / P13-D-1: unchecked (default) -> keep_colors =
+        KEEPABLE_COLORS (all four base colours kept, not inverted)."""
+        from smartboard_invert.processing import KEEPABLE_COLORS
+
+        app = gui.SmartboardGUI(tk_root)
+        assert app.invert_marker_colours_var.get() == 0
+        assert app._transform_options()["keep_colors"] == KEEPABLE_COLORS
+
+    def test_checked_inverts_base_colours(self, tk_root):
+        """P13-FR-2: checking the box -> keep_colors = frozenset() (the base
+        colours leave the keep set and are therefore inverted)."""
+        app = gui.SmartboardGUI(tk_root)
+        app.invert_marker_colours_var.set(1)
+        assert app._transform_options()["keep_colors"] == frozenset()
+
+    def test_real_click_via_widget_toggles_keep_colors(self, tk_root):
+        """P13-FR-2 via the REAL Checkbutton (invoke): clicking flips the var
+        and therefore the keep_colors the GUI hands to the pipeline, both
+        ways."""
+        from smartboard_invert.processing import KEEPABLE_COLORS
+
+        app = gui.SmartboardGUI(tk_root)
+        cb = self._stiftfarben_checkbox(app)
+        assert app._transform_options()["keep_colors"] == KEEPABLE_COLORS
+        cb.invoke()  # check -> invert base colours
+        assert app.invert_marker_colours_var.get() == 1
+        assert app._transform_options()["keep_colors"] == frozenset()
+        cb.invoke()  # uncheck -> keep base colours again
+        assert app.invert_marker_colours_var.get() == 0
+        assert app._transform_options()["keep_colors"] == KEEPABLE_COLORS
+
+    def test_keep_segments_independent_of_checkbox(self, tk_root):
+        """ADR 0014, D2: the checkbox drives keep_colors only; the palette
+        keep_segments (the concrete colours) are unaffected by it."""
+        app = gui.SmartboardGUI(tk_root)
+        app._palette_vars["1985E8"].set(1)  # check blue
+        segs_default = app._palette_keep_segments()  # unchecked (default)
+        app.invert_marker_colours_var.set(1)         # now checked
+        segs_checked = app._palette_keep_segments()
+        assert segs_default == segs_checked, (
+            "keep_segments (palette) must not depend on the Stiftfarben "
+            "checkbox (ADR 0014, D2)"
+        )
+
+    def test_checked_run_reaches_process_pdf(self, tk_root, monkeypatch, tmp_path):
+        """P13-FR-2 e2e: checking "Stiftfarben auch invertieren" makes the
+        RUN (not just ``_transform_options``) hand ``keep_colors=frozenset()``
+        to ``process_pdf`` — the base colours leave the keep set and are
+        inverted.  The palette ``keep_segments`` is unaffected."""
+        from smartboard_invert.palette import DEFAULT_KEEP_HEXES, WHITEBOARD_PALETTE
+
+        calls = []
+
+        def fake_process_pdf(*args, **kwargs):
+            calls.append((args, kwargs))
+            from smartboard_invert.pdfpipeline import ProcessResult
+
+            return ProcessResult(input_path=args[0], output_path=args[1])
+
+        monkeypatch.setattr(gui, "process_pdf", fake_process_pdf)
+        app = gui.SmartboardGUI(tk_root)
+        app.invert_marker_colours_var.set(1)  # check "Stiftfarben auch invertieren"
+        app.input_path.delete(0, "end")
+        app.input_path.insert(0, str(_dummy_pdf(tmp_path)))
+        app.output_path.delete(0, "end")
+        app.output_path.insert(0, str(tmp_path / "out.pdf"))
+        _run_start(app)
+        assert calls, "process_pdf was not called"
+        kwargs = calls[0][1]
+        assert kwargs["keep_colors"] == frozenset()
+        # the default-checked palette colours still reach process_pdf as
+        # keep-segments (independent of the checkbox)
+        expected_segments = tuple(
+            ((r, g, b), (r, g, b))
+            for _hex, (r, g, b), _n in WHITEBOARD_PALETTE
+            if _hex in DEFAULT_KEEP_HEXES
+        )
+        assert kwargs["keep_segments"] == expected_segments
