@@ -1,0 +1,93 @@
+name: Release
+
+on:
+  # Automatic, beim Release-Event: ein Version-Tag (vX.Y.Z) wird gepusht.
+  # Absichtlich NICHT "push: branches: [main]" — sonst wuerde fuer jeden
+  # Doku-/Fix-Commit ein Release erstellt, das keines ist.
+  push:
+    tags:
+      - "v*"
+  # Manuell ("wenn ich das sage"): Actions-Tab -> "Release" -> "Run workflow".
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release-Tag (z.B. v0.12.0). Leer lassen = letztes Tag."
+        required: false
+        default: ""
+
+# Release erstellen/aktualisieren + Assets hochladen braucht contents:write.
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve target release tag
+        id: resolve
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+            if [ -z "$TAG" ]; then
+              TAG="$(git ls-remote --tags origin 'v*' | grep -v '\^{}' | awk '{print $2}' | sed 's|refs/tags/||' | sort -V | tail -n1)"
+            fi
+          else
+            TAG="${GITHUB_REF_NAME#refs/tags/}"
+          fi
+          echo "Release tag: $TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout the tagged code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.resolve.outputs.tag }}
+          # Full history -> notes can list commits since the previous release.
+          fetch-depth: 0
+
+      # The builder is stdlib-only (zipfile/pathlib), so the runner's python3
+      # suffices; no package install or venv needed.
+      - name: Build per-OS app archives
+        run: python3 scripts/make_release_assets.py
+
+      - name: Create or update the GitHub Release + attach archives
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.resolve.outputs.tag }}"
+          VERSION="${TAG#v}"   # tag "v0.12.0" -> "0.12.0" (for the notes only)
+
+          # Commits since the previous tag (fallback: recent commits).
+          PREV="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)"
+          if [ -n "$PREV" ]; then
+            COMMITS="$(git log --oneline "${PREV}..${TAG}" 2>/dev/null || true)"
+          else
+            COMMITS="$(git log --oneline -15 "${TAG}" 2>/dev/null || true)"
+          fi
+          [ -n "${COMMITS}" ] || COMMITS="(no commits determined)"
+
+          {
+            echo "## ${TAG}"
+            echo ""
+            echo "Auto-generated release. Per-OS app archives are attached as"
+            echo "assets below; edit these notes directly on GitHub if needed."
+            echo ""
+            echo "### Commits since ${PREV:-start}"
+            echo ""
+            echo "${COMMITS}"
+            echo ""
+            echo "### Download"
+            echo "- **Windows:** smartinvert-${VERSION}-windows.zip"
+            echo "- **macOS / Linux:** smartinvert-${VERSION}-macos-linux.zip"
+          } > /tmp/release-notes.md
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "Release ${TAG} exists -> re-attach archives (notes kept)."
+            gh release upload "${TAG}" release-assets/*.zip --clobber
+          else
+            echo "Creating new release ${TAG}."
+            gh release create "${TAG}" \
+              --title "${TAG}" \
+              --notes-file /tmp/release-notes.md \
+              release-assets/*.zip
+          fi
