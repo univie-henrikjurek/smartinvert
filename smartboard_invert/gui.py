@@ -13,9 +13,11 @@ The GUI mirrors the CLI options but presents them in a graphical form:
 * Options: "Auf Board zuschneiden" (crop, on by default) and the
   *Target background* combobox (complement or pure white) stay directly
   visible.  The advanced options (ADR 0011, D1) live in a collapsible
-  section (collapsed by default): the *Invert colours* checkbox and — only
-  while *Invert colours* is checked, since with inversion off there is
-  nothing to keep un-inverted (ADR 0013, D3) — a second collapsible
+  section (collapsed by default): the *Invert colours* checkbox, a
+  *Stiftfarben auch invertieren* checkbox (ADR 0014: unchecked — the default —
+  keeps the four base marker colours un-inverted; checked inverts them too),
+  and — only while *Invert colours* is checked, since with inversion off there
+  is nothing to keep un-inverted (ADR 0013, D3) — a second collapsible
   sub-section (*Markerfarben & Hex-Farben*, ADR 0013, D2) holding the
   *Markerfarben erhalten* palette — one checkbox **per whiteboard marker
   colour** (each with a colour swatch), replacing the former four generic
@@ -67,7 +69,7 @@ from .cli import _plan_jobs, parse_keep_hex
 from .diagnostics import diagnose_pdf
 from .palette import DEFAULT_KEEP_HEXES, WHITEBOARD_PALETTE
 from .pdfpipeline import NO_BOARD_SUMMARY, process_pdf
-from .processing import HexSegment, SmartboardError
+from .processing import HexSegment, KEEPABLE_COLORS, SmartboardError
 from .reveal import reveal_output
 
 logger = logging.getLogger(__name__)
@@ -160,10 +162,22 @@ class SmartboardGUI:
             variable=self.invert_var,
             command=self._on_invert_changed,
         ).grid(row=0, column=0, columnspan=2, sticky="w")
+        # ADR 0014, D1/D3: by default (UNCHECKED) the four base marker colours
+        # (KEEPABLE_COLORS, channel-dominance heuristic) are KEPT — the
+        # sensible whiteboard default.  Checking it inverts them (removes them
+        # from the keep set).  This drives keep_colors only; the palette / hex
+        # field (keep_segments) is independent (ADR 0014, D2).
+        self.invert_marker_colours_var = IntVar(value=0)
+        Checkbutton(
+            self.advanced_frame,
+            text="Stiftfarben auch invertieren",
+            variable=self.invert_marker_colours_var,
+        ).grid(row=1, column=0, columnspan=2, sticky="w")
         # ADR 0013, D2: the marker-colour + hex selection lives in its own
         # collapsible sub-section (colour_frame, a child of advanced_frame),
         # toggled by an inner button.  colour_frame is NOT gridded initially
-        # (collapsed by default); colour_toggle_btn IS gridded at row 1
+        # (collapsed by default); colour_toggle_btn IS gridded at row 2 (below
+        # "Invert colours" + the "Stiftfarben auch invertieren" checkbox)
         # because invert_var defaults to 1 (ON), so it starts visible.
         self.colour_frame = Frame(self.advanced_frame)
         self.colour_toggle_btn = Button(
@@ -171,7 +185,7 @@ class SmartboardGUI:
             text="▸ Markerfarben & Hex-Farben",
             command=self._toggle_colour_section,
         )
-        self.colour_toggle_btn.grid(row=1, column=0, sticky="w")
+        self.colour_toggle_btn.grid(row=2, column=0, sticky="w")
 
         # ---------- Colour selection sub-section (ADR 0013, D2/D4) ----------
         # Every colour-specific widget lives inside colour_frame so the whole
@@ -256,23 +270,27 @@ class SmartboardGUI:
         self.progress.pack(fill="x", expand=True, side="left", padx=5)
 
     def _transform_options(self) -> dict:
-        """Current transformation options (target background + empty
-        ``keep_colors``).
+        """Current transformation options (target background + ``keep_colors``).
 
         Read in the calling (main) thread and handed over as plain values –
         the same rule the thread-safe event queue is built on.
 
-        The GUI no longer exposes the named marker colours (red/green/blue/
-        yellow) — those were replaced by the whiteboard palette checkboxes
-        (ADR 0012, D2/D3), which feed ``keep_segments`` instead (see
-        :meth:`_palette_keep_segments`).  So the GUI always passes an empty
-        ``keep_colors`` set: the named-colour heuristic of
-        :func:`smartboard_invert.processing.color_mask` stays CLI-only
-        (``--keep-colors``).
+        ADR 0014, D2/D3: by default (the "Stiftfarben auch invertieren"
+        checkbox UNCHECKED) the GUI keeps the four base marker colours
+        ``KEEPABLE_COLORS`` (channel-dominance heuristic,
+        :func:`smartboard_invert.processing.color_mask`) — the sensible
+        whiteboard default ("marker colours are preserved").  Checking the box
+        removes them from the keep set so they are inverted too.  The concrete
+        palette colours + hex entry feed ``keep_segments`` independently (see
+        :meth:`_palette_keep_segments`) and are unaffected by this checkbox.
         """
+        if self.invert_marker_colours_var.get():
+            keep_colors = frozenset()
+        else:
+            keep_colors = KEEPABLE_COLORS
         return {
             "bg_target": None if self.bg_var.get() == BG_TARGET_CHOICES[0] else (255, 255, 255),
-            "keep_colors": frozenset(),
+            "keep_colors": keep_colors,
         }
 
     def _palette_keep_segments(self) -> "Tuple[HexSegment, ...]":
@@ -324,7 +342,7 @@ class SmartboardGUI:
         selection state always survives an on/off/on cycle.
         """
         if self.invert_var.get():
-            self.colour_toggle_btn.grid(row=1, column=0, sticky="w")
+            self.colour_toggle_btn.grid(row=2, column=0, sticky="w")
         else:
             self.colour_toggle_btn.grid_forget()
             self.colour_frame.grid_forget()  # forced-collapse: irrelevant w/o invert
@@ -349,7 +367,7 @@ class SmartboardGUI:
             self.colour_frame.grid_forget()
             self.colour_toggle_btn.configure(text="▸ Markerfarben & Hex-Farben")
         else:
-            self.colour_frame.grid(row=2, column=0, columnspan=2, sticky="w")
+            self.colour_frame.grid(row=3, column=0, columnspan=2, sticky="w")
             self.colour_toggle_btn.configure(text="▾ Markerfarben & Hex-Farben")
         self._adjust_window_height()
 

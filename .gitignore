@@ -15,6 +15,7 @@ outputs/
 .pytest_cache/
 .coverage
 htmlcov/
+release-assets/
 
 # Session memory — stays local, not part of the published repo
 STATUS.md

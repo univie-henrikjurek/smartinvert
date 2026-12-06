@@ -429,3 +429,33 @@ Branch `feature/gui-qol-standalone` (= GUI-QoL + Whiteboard-Palette).
 *Phase 12 addendum:* 2026-12-02, **Supervisor**
 
 ---
+
+## Phase 13 — GUI: „Stiftfarben auch invertieren"-Checkbox (Grundfarben standardmäßig behalten) (v0.11.0-dev, 2026-12-02)
+
+User-Anfrage auf `feature/gui-qol-standalone`: eine Checkbox „Stiftfarben
+invertieren" in den Inverter-Optionen, die steuert, ob die vier Grundfarben
+(`KEEPABLE_COLORS` = rot/grün/blau/gelb, Kanaldominanz-Heuristik) invertiert
+werden. Gewählt: **(B)** mit Default „standardmäßig **nicht** invertiert" — die
+Grundfarben bleiben standardmäßig erhalten; wer sie doch invertieren will, hakt
+die Checkbox an; Feinkontrolle über die Palette-Checkboxen. Grundlage:
+[ADR 0014](docs/adr/0014-stiftfarben-auch-invertieren-checkbox.md).
+
+### 13.1 Anforderungen
+
+| # | Anforderung | Beschreibung |
+|---|-------------|--------------|
+| **P13-FR-1** | Checkbox „Stiftfarben auch invertieren" | Neue Checkbox in `advanced_frame` (direkt unter „Invert colours"), **Default unchecked** (`invert_marker_colours_var = IntVar(0)`). unchecked = Grundfarben werden behalten; checked = Grundfarben werden invertiert. |
+| **P13-FR-2** | Wiring über `keep_colors` | `_transform_options()` liefert unchecked → `keep_colors = KEEPABLE_COLORS` (rot/grün/blau/gelb behalten); checked → `keep_colors = frozenset()` (Grundfarben werden invertiert). Die Palette-/Hex-Mechanik (`keep_segments`) bleibt unabhängig und unberührt. |
+
+### 13.2 Abweichungen (dokumentiert)
+
+| # | Abweichung | Begründung |
+|---|------------|-----------|
+| **P13-D-1** | **Default-Verhaltensänderung:** Die GUI behält standardmäßig die vier Grundfarben (`KEEPABLE_COLORS`) bei (war: `keep_colors = frozenset()` → Grundfarben invertiert). | User-Explicit („standardmäßig nicht invertiert"): Markerfarben standardmäßig erhalten = sinnvolles Whiteboard-Default; Checkbox = Opt-in zum Invertieren. CLI `--keep-colors` unverändert. |
+| **P13-D-2** | Version `0.10.0-dev` → `0.11.0-dev` auf `feature/gui-qol-standalone` | Neues Minor-Feature nach dem Released v0.10.0 auf dem Standalone-Branch. |
+
+---
+
+*Phase 13 addendum:* 2026-12-02, **Supervisor**
+
+---
