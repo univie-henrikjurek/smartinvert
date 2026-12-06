@@ -261,6 +261,24 @@ gate. CI (GitHub Actions) runs the suite on Python 3.9 and 3.13, installs the
 package the same way end users do, and executes a smoke test on the bundled
 sample. See [STATUS.md](STATUS.md) for the current project state.
 
+### Releasing — pro-OS „App"-Archive
+
+Releases ship minimal **per-OS archives** as Release-Assets — only the files
+needed to run (the OS launcher + the tool + `pyproject.toml`/`LICENSE`/`README`
++ a sample PDF), no `tests/`/`docs/`/CI. Build them from the final,
+version-bumped checkout; the version is read from the package, so the archive
+names track the code (`0.11.0-dev` → `smartinvert-0.11.0-dev-windows.zip`, a
+released `0.11.0` → `smartinvert-0.11.0-windows.zip`):
+
+```bash
+python scripts/make_release_assets.py      # -> release-assets/smartinvert-<version>-{windows,macos-linux}.zip
+gh release create vX.Y.Z --notes-file NOTES.md
+gh release upload vX.Y.Z release-assets/*.zip
+```
+
+The `start.bat` / `start.sh` inside each archive sets up Python + dependencies
+on first run (uv), so end users need no prerequisites.
+
 ## License
 
 [MIT](LICENSE) — free to use, modify, and distribute, including commercially;
